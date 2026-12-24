@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../../../../../core/network/api_http.dart' as http;
 
 import '../../../../../core/constants/api_constants.dart';
+import '../../../../../core/offline/offline_service.dart';
 import '../../../../../core/storage/session_storage.dart';
 import '../models/mark_payment_request_model.dart';
 import '../models/mark_payment_response_model.dart';
@@ -14,17 +15,46 @@ import '../models/today_payments/today_payments_response_model.dart';
 class MarkPaymentRemoteDataSource {
   const MarkPaymentRemoteDataSource();
 
+  /// Save the payments on the server, or without internet on this phone
+  /// (OfflineService: a PH1-... receipt number, sent when the internet is
+  /// back). Every payment carries a local_uuid: sent twice, saved once.
   Future<MarkPaymentResponseModel> markPayment({
     required MarkPaymentRequestModel requestModel,
   }) async {
+    final offline = OfflineService.instance;
+    final payments = requestModel.payments.map((p) {
+      final row = p.toJson()..remove('paid_at');
+      row['local_uuid'] = OfflineService.uuid();
+      return row;
+    }).toList();
+
     try {
+      if (offline.isOffline) {
+        return MarkPaymentResponseModel.fromJson(await offline.savePayments(payments));
+      }
+
       final token = await SessionStorage.getToken();
 
-      final response = await http.post(
-        Uri.parse('${ApiConstants.apiUrl}/new-payment/bulk-pay'),
-        headers: ApiConstants.headers(token: token),
-        body: jsonEncode(requestModel.toJson()),
-      );
+      final http.Response response;
+      try {
+        response = await http
+            .post(
+              Uri.parse('${ApiConstants.apiUrl}/new-payment/bulk-pay'),
+              headers: ApiConstants.headers(token: token),
+              body: jsonEncode({'payments': payments}),
+            )
+            .timeout(const Duration(seconds: 20));
+        offline.setOnline(true);
+      } catch (e) {
+        if (!OfflineService.isNetworkError(e)) rethrow;
+        // the internet went: saved on this phone, sent later
+        offline.setOnline(false);
+        return MarkPaymentResponseModel.fromJson(await offline.savePayments(payments));
+      }
+
+      if (response.statusCode == 401) {
+        throw Exception('You are logged out: the payment was not saved. Log in again and take the payment.');
+      }
 
       final dynamic decoded = jsonDecode(response.body);
 
@@ -44,6 +74,12 @@ class MarkPaymentRemoteDataSource {
           );
         }
 
+        final saved = data['payments'] is List ? data['payments'] as List : const [];
+        await offline.markPaidOnline(
+          payments,
+          saved.map((p) => p is Map ? (p['receipt_number']?.toString() ?? '') : '').toList(),
+        );
+
         return MarkPaymentResponseModel.fromJson(data);
       }
 
@@ -53,6 +89,8 @@ class MarkPaymentRemoteDataSource {
       throw Exception(message);
     } on FormatException {
       throw Exception('Invalid server response format');
+    } on OfflineException catch (e) {
+      throw Exception(e.message);
     } on http.ClientException catch (e) {
       throw Exception('Network error: ${e.message}');
     } catch (e) {

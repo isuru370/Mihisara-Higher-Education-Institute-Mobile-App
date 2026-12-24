@@ -459,6 +459,13 @@ class _DashboardPageState extends State<DashboardPage> {
                     },
                   ),
                   _drawerTile(
+                    icon: Icons.wifi_off_rounded,
+                    title: 'Offline payments',
+                    onTap: () {
+                      Navigator.pushNamed(context, '/offline-status');
+                    },
+                  ),
+                  _drawerTile(
                     icon: Icons.monetization_on_outlined,
                     title: 'Today Payments',
                     onTap: () {

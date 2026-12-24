@@ -8,6 +8,7 @@ import 'package:timezone/timezone.dart' as tz;
 import 'app.dart';
 import 'core/di/injection_container.dart' as di;
 import 'core/di/injection_container.dart';
+import 'core/offline/offline_service.dart';
 import 'features/admin/admission/presentaion/bloc/admission/admission_bloc.dart';
 import 'features/admin/attendance/presentaion/bloc/attendance/attendance_bloc.dart';
 import 'features/admin/class_schedule/presentaion/bloc/class_category/class_category_bloc.dart';
@@ -62,6 +63,10 @@ Future<void> main() async {
   }
 
   await di.init();
+
+  // offline payments: the copy of the students on this phone, and the
+  // check every 10 s (it waits for a login)
+  await OfflineService.instance.start();
 
   runApp(
     MultiBlocProvider(
