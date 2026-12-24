@@ -4,23 +4,47 @@ import 'package:flutter/material.dart';
 import '../../../../../core/network/api_http.dart' as http;
 
 import '../../../../../core/constants/api_constants.dart';
+import '../../../../../core/offline/offline_service.dart';
 import '../../../../../core/storage/session_storage.dart';
 import '../model/scan_payment_new/scan_payment_request_model.dart';
 import '../model/scan_payment_new/scan_payment_response_model.dart';
 
 class ScanPaymentRemoteDatasource {
+  /// The student from the server, or without internet from this phone's
+  /// offline copy (OfflineService).
   Future<ScanPaymentResponseModel> readPayment({
     required ScanPaymentRequestModel requestModel,
   }) async {
+    final offline = OfflineService.instance;
+
+    // known offline: the copy at once (no waiting for the network)
+    if (offline.isOffline) {
+      return _fromCopy(requestModel.code);
+    }
+
     final token = await SessionStorage.getToken();
 
-    final response = await http.post(
-      Uri.parse('${ApiConstants.apiUrl}/new-payment/read'),
-      headers: ApiConstants.headers(token: token),
-      body: jsonEncode(
-        requestModel.toJson(),
-      ),
-    );
+    final http.Response response;
+    try {
+      response = await http
+          .post(
+            Uri.parse('${ApiConstants.apiUrl}/new-payment/read'),
+            headers: ApiConstants.headers(token: token),
+            body: jsonEncode(
+              requestModel.toJson(),
+            ),
+          )
+          .timeout(const Duration(seconds: 6));
+      offline.setOnline(true);
+    } catch (e) {
+      if (!OfflineService.isNetworkError(e)) rethrow;
+      offline.setOnline(false);
+      return _fromCopy(requestModel.code);
+    }
+
+    if (response.statusCode == 401) {
+      throw Exception('You are logged out. Log in again, then scan the student again.');
+    }
 
     debugPrint(
       'PAYMENT SCAN STATUS: ${response.statusCode}',
@@ -85,5 +109,16 @@ class ScanPaymentRemoteDatasource {
     throw Exception(
       message ?? 'Failed to scan payment.',
     );
+  }
+
+  ScanPaymentResponseModel _fromCopy(String code) {
+    final data = OfflineService.instance.find(code);
+    if (data == null) {
+      throw Exception(
+        'No internet, and student ${code.trim()} is not in this phone\'s offline copy. '
+        'Check the ID, or take this payment when the internet is back.',
+      );
+    }
+    return ScanPaymentResponseModel.fromJson(data);
   }
 }

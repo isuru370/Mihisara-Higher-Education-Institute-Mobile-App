@@ -1,3 +1,4 @@
+import '../core/offline/offline_status_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:nexorait_education_app/features/admin/class_schedule/presentaion/page/ongoing_class_page.dart';
@@ -238,6 +239,8 @@ class AppRoutes {
                 false,
           ),
         );
+      case '/offline-status':
+        return MaterialPageRoute(builder: (_) => const OfflineStatusPage());
       case '/payment-scan':
         return MaterialPageRoute(builder: (_) => ScanPaymentPage());
 

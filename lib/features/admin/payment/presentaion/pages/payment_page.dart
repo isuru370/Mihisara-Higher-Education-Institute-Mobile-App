@@ -87,10 +87,20 @@ class _PaymentPageState extends State<PaymentPage> {
 
           if (!mounted) return;
 
+          // no internet: saved on this phone, sent later (OfflineService)
+          final savedOffline = response.payments.isNotEmpty &&
+              response.payments.first.status == 'offline';
+
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              backgroundColor: Colors.green,
-              content: Text('Payments saved successfully'),
+            SnackBar(
+              backgroundColor: savedOffline ? Colors.orange.shade800 : Colors.green,
+              content: Text(
+                savedOffline
+                    ? 'No internet: saved on this phone (receipt '
+                        '${response.payments.map((p) => p.receiptNumber).join(', ')}). '
+                        'It is sent by itself when the internet is back.'
+                    : 'Payments saved successfully',
+              ),
             ),
           );
 
