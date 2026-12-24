@@ -77,8 +77,8 @@ class _OfflineStatusPageState extends State<OfflineStatusPage> {
                 color: online == false ? Colors.red : Colors.green,
                 title: online == false ? 'No internet' : (online == true ? 'Online' : 'Checking...'),
                 subtitle: online == false
-                    ? 'Payments are saved on this phone and sent by themselves when the internet is back.'
-                    : 'Payments go to the server at once.',
+                    ? 'Payments and attendance are saved on this phone and sent by themselves when the internet is back.'
+                    : 'Payments and attendance go to the server at once.',
               ),
               _tile(
                 icon: Icons.inventory_2_outlined,
@@ -93,7 +93,7 @@ class _OfflineStatusPageState extends State<OfflineStatusPage> {
               _tile(
                 icon: Icons.outbox_rounded,
                 color: pending > 0 ? Colors.orange : Colors.green,
-                title: pending > 0 ? '$pending payment${pending == 1 ? '' : 's'} not sent yet' : 'Every payment is sent',
+                title: pending > 0 ? '$pending payment / attendance item${pending == 1 ? '' : 's'} not sent yet' : 'Everything is sent',
                 subtitle: pending > 0
                     ? 'Do not uninstall the app or clear its data until they are sent.'
                     : null,

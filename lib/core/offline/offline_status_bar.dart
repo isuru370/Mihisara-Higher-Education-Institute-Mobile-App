@@ -24,14 +24,14 @@ class OfflineStatusBar extends StatelessWidget {
         String? text;
         Color color = const Color(0xFFDC2626);
         if (offline) {
-          text = 'No internet: payments are saved on this phone'
+          text = 'No internet: payments and attendance are saved on this phone'
               '${pending > 0 ? ' · $pending not sent yet' : ''}';
         } else if (pending > 0) {
           color = const Color(0xFFD97706);
-          text = 'Sending $pending payment${pending == 1 ? '' : 's'} taken without internet...';
+          text = 'Sending $pending item${pending == 1 ? '' : 's'} taken without internet...';
         } else if (problems > 0) {
           color = const Color(0xFFB45309);
-          text = '$problems offline payment${problems == 1 ? '' : 's'} need the admin (web: Payment Sync Problems)';
+          text = '$problems offline item${problems == 1 ? '' : 's'} need the admin (web: Payment Sync Problems)';
         }
 
         if (text == null) return child;
