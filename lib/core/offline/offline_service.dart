@@ -34,6 +34,10 @@ class OfflineService {
   static final OfflineService instance = OfflineService._();
 
   static const Duration _checkEvery = Duration(seconds: 10);
+
+  /// The time (tests set a fixed one).
+  @visibleForTesting
+  static DateTime Function() clock = DateTime.now;
   static const Duration _requestTimeout = Duration(seconds: 6);
 
   /// null: not known yet, true: online, false: no internet.
@@ -54,6 +58,8 @@ class OfflineService {
   final Map<int, String> _byEnrollment = {};
   Map<String, dynamic>? _device; // {code, claim}
   List<Map<String, dynamic>> _queue = [];
+  // attendance marked without internet, not sent yet
+  List<Map<String, dynamic>> _attendance = [];
   int _counter = 0;
   Timer? _timer;
   bool _busy = false;
@@ -81,6 +87,8 @@ class OfflineService {
       _device = await _readJson('device.json') as Map<String, dynamic>?;
       final queue = await _readJson('queue.json');
       _queue = queue is List ? queue.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() : [];
+      final attendance = await _readJson('attendance.json');
+      _attendance = attendance is List ? attendance.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() : [];
       final counter = await _readJson('counter.json');
       _counter = counter is int ? counter : 0;
 
@@ -200,6 +208,7 @@ class OfflineService {
       problems.value = int.tryParse(status['open_problems']?.toString() ?? '') ?? 0;
 
       await sync();
+      await syncAttendance();
 
       final version = status['pack_version']?.toString();
       if (_pack == null || (_pack!['meta'] is Map && _pack!['meta']['version']?.toString() != version)) {
@@ -230,6 +239,9 @@ class OfflineService {
       'meta': json['meta'],
       'students': json['students'] is Map ? json['students'] : <String, dynamic>{},
       'aliases': json['aliases'] is Map ? json['aliases'] : <String, dynamic>{},
+      // attendance: the classes of today and tomorrow, and who is marked
+      'schedules': json['schedules'] is List ? json['schedules'] : <dynamic>[],
+      'attended': json['attended'] is Map ? json['attended'] : <String, dynamic>{},
       'changes_since': json['meta']?['version'],
       'user': user?.id,
     };
@@ -261,6 +273,10 @@ class OfflineService {
       if (p is! Map) continue;
       final cls = _classOf(int.tryParse(p['enrollment_id'].toString()) ?? 0);
       if (cls != null) _removePaid(cls, p['month'].toString());
+    }
+    if (data['schedules'] is List) _pack!['schedules'] = data['schedules'];
+    for (final a in (data['attended'] as List? ?? const [])) {
+      if (a is Map) _addAttended(int.tryParse(a['student_id'].toString()) ?? 0, int.tryParse(a['class_schedule_id'].toString()) ?? 0);
     }
 
     _pack!['changes_since'] = json['server_time'];
@@ -376,7 +392,7 @@ class OfflineService {
   }
 
   String _today() {
-    final d = DateTime.now();
+    final d = clock();
     return '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
   }
 
@@ -540,6 +556,232 @@ class OfflineService {
   }
 
   /* ------------------------------------------------------------------ */
+  /* attendance                                                         */
+  /* ------------------------------------------------------------------ */
+
+  void _addAttended(int studentId, int scheduleId) {
+    if (_pack == null || studentId == 0 || scheduleId == 0) return;
+    final attended = _pack!['attended'] is Map ? Map<String, dynamic>.from(_pack!['attended']) : <String, dynamic>{};
+    final list = attended['$studentId'] is List ? List<dynamic>.from(attended['$studentId']) : <dynamic>[];
+    if (!list.map((e) => e.toString()).contains('$scheduleId')) list.add(scheduleId);
+    attended['$studentId'] = list;
+    _pack!['attended'] = attended;
+  }
+
+  bool _isMarked(int studentId, int scheduleId) {
+    final list = (_pack?['attended'] as Map?)?['$studentId'];
+    return list is List && list.map((e) => e.toString()).contains('$scheduleId');
+  }
+
+  static String _hhmm(DateTime t) {
+    final h = t.hour % 12 == 0 ? 12 : t.hour % 12;
+    return '${h.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')} ${t.hour < 12 ? 'AM' : 'PM'}';
+  }
+
+  static DateTime? _at(String date, String time) {
+    final parts = time.split(':');
+    final day = DateTime.tryParse(date);
+    if (day == null || parts.length < 2) return null;
+    return DateTime(day.year, day.month, day.day, int.tryParse(parts[0]) ?? 0, int.tryParse(parts[1]) ?? 0);
+  }
+
+  /// Mark attendance on this phone (no internet), as the server does:
+  /// a class is open from one hour before it starts until it ends; one
+  /// open class not marked: marked; more than one: the answer asks which
+  /// (requires_selection, like the server). Returns the server's answer
+  /// shape (/new-attendance/scan). Throws OfflineException with the
+  /// message to show.
+  Future<Map<String, dynamic>> markAttendance({
+    required String code,
+    required String markMethod,
+    int? classScheduleId,
+  }) async {
+    final data = find(code);
+    if (data == null) {
+      throw OfflineException(
+        'No internet, and student ${code.trim()} is not in this phone\'s offline copy. '
+        'Check the card, or mark the attendance when the internet is back.',
+      );
+    }
+
+    final student = Map<String, dynamic>.from(data['student'] as Map);
+    final studentId = int.tryParse(student['id'].toString()) ?? 0;
+    final classes = (data['classes'] as List? ?? const []).whereType<Map>().toList();
+    final feeIds = {for (final c in classes) c['fee_id'].toString(): c};
+
+    final now = clock();
+    final today = _today();
+    final schedules = (_pack?['schedules'] as List? ?? const [])
+        .whereType<Map>()
+        .where((s) => s['class_date'].toString() == today && feeIds.containsKey(s['class_category_fee_id'].toString()))
+        .toList();
+
+    if (classes.isEmpty) {
+      throw const OfflineException('This student is not enrolled in any active classes.');
+    }
+    if (schedules.isEmpty) {
+      throw const OfflineException('Student found. No classes are scheduled for today.');
+    }
+
+    final open = <Map>[];
+    DateTime? nextOpen;
+    for (final sch in schedules) {
+      final start = _at(today, sch['start_time'].toString());
+      final end = _at(today, sch['end_time'].toString());
+      if (start == null || end == null) continue;
+      final opens = start.subtract(const Duration(hours: 1));
+      if (!now.isBefore(opens) && !now.isAfter(end)) {
+        open.add(sch);
+      } else if (opens.isAfter(now) && (nextOpen == null || opens.isBefore(nextOpen))) {
+        nextOpen = opens;
+      }
+    }
+
+    if (open.isEmpty) {
+      throw OfflineException(nextOpen != null
+          ? 'Attendance opens at ${_hhmm(nextOpen)}.'
+          : 'All scheduled classes for today have finished.');
+    }
+
+    bool marked(Map sch) => _isMarked(studentId, int.tryParse(sch['id'].toString()) ?? 0);
+
+    Map? chosen;
+    if (classScheduleId != null) {
+      chosen = open.where((sch) => sch['id'].toString() == '$classScheduleId').firstOrNull;
+      if (chosen == null) throw const OfflineException('The selected class is not open for attendance now.');
+      if (marked(chosen)) throw const OfflineException('Attendance has already been marked.');
+    } else {
+      final unmarked = open.where((sch) => !marked(sch)).toList();
+      if (unmarked.isEmpty) throw const OfflineException('Attendance has already been marked.');
+      if (unmarked.length > 1) {
+        return {
+          'success': true,
+          'requires_selection': true,
+          'message': 'This student has more than one class right now. Select the class.',
+          'data': {
+            'student': _studentPayload(student),
+            'options': open
+                .map((sch) => {
+                      ...Map<String, dynamic>.from(sch),
+                      'class_schedule_id': sch['id'],
+                      'already_marked': marked(sch),
+                    })
+                .toList(),
+          },
+        };
+      }
+      chosen = unmarked.first;
+    }
+
+    final scheduleId = int.tryParse(chosen['id'].toString()) ?? 0;
+    final cls = feeIds[chosen['class_category_fee_id'].toString()]!;
+    final user = await SessionStorage.getUser();
+
+    _attendance.add({
+      'local_uuid': uuid(),
+      'code': student['custom_id'] ?? code.trim(),
+      'class_schedule_id': scheduleId,
+      'attended_at': now.toIso8601String(),
+      'mark_method': markMethod,
+      'user_id': user?.id,
+      'device': deviceCode,
+    });
+    await _writeJson('attendance.json', _attendance);
+    _addAttended(studentId, scheduleId);
+    await _save();
+    _publish();
+
+    final month = today.substring(0, 7);
+    final paid = (cls['paid_months'] as List? ?? const []).map((e) => e.toString()).contains(month);
+    final last = cls['last_payment'];
+    final receipt = (cls['paid_receipts'] as Map?)?[month];
+
+    return {
+      'success': true,
+      'requires_selection': false,
+      'message': 'No internet: attendance saved on this phone. It is sent when the internet is back.',
+      'data': {
+        'student': _studentPayload(student),
+        'schedule': Map<String, dynamic>.from(chosen),
+        'enrollment': {
+          'id': cls['enrollment_id'],
+          'student_class_id': chosen['student_class_id'],
+          'class_category_fee_id': chosen['class_category_fee_id'],
+          'final_fee': cls['final_fee'],
+          'is_free_card': cls['is_free_card'] ?? false,
+        },
+        'last_payment': last is Map
+            ? {
+                'payment_id': last['id'],
+                'amount': last['amount'],
+                'payment_month': last['payment_month'],
+                'payment_method': last['payment_method'],
+                'receipt_number': last['receipt_number'],
+                'paid_at': last['paid_at'],
+                'status': 'completed',
+              }
+            : null,
+        'current_month_payment': {
+          'month': month,
+          'month_label': '${_monthNames[(int.parse(month.substring(5, 7)) - 1).clamp(0, 11)]} ${month.substring(0, 4)}',
+          'is_paid': paid,
+          'is_free_card': cls['is_free_card'] ?? false,
+          'receipt_number': receipt is Map ? receipt['receipt'] : null,
+          'paid_at': receipt is Map ? receipt['date'] : null,
+        },
+        'attendance': {
+          'month': month,
+          'total_count': 0,
+          'present_count': 0,
+          'absent_count': 0,
+          'attendance_percentage': 0,
+          'id': 0,
+          'status': 'present',
+          'marked_at': now.toIso8601String().replaceFirst('T', ' ').substring(0, 19),
+          'mark_method': markMethod,
+          'already_marked': false,
+        },
+        'tute': {'month': month, 'is_issued': false, 'issued_at': null, 'note': 'Not known without internet'},
+      },
+    };
+  }
+
+  Map<String, dynamic> _studentPayload(Map<String, dynamic> student) => {
+        'id': student['id'],
+        'student_code': student['custom_id'],
+        'custom_id': student['custom_id'],
+        'initial_name': student['initial_name'],
+        'full_name': student['full_name'],
+        'guardian_mobile': '',
+        'img_url': student['image_url'],
+        'grade': student['grade'] is Map ? student['grade'] : {'id': 0, 'grade_name': student['grade']?.toString() ?? ''},
+      };
+
+  /// Send the attendance marked without internet.
+  Future<void> syncAttendance() async {
+    if (_attendance.isEmpty) return;
+
+    for (var i = 0; i < _attendance.length; i += 100) {
+      final batch = _attendance.sublist(i, min(i + 100, _attendance.length));
+      final response = await _post('/offline/attendance', {'items': batch}, timeout: const Duration(seconds: 30));
+      if (response.statusCode != 200) {
+        debugPrint('Offline attendance sync: ${response.statusCode} ${response.body}');
+        return;
+      }
+      final results = (jsonDecode(response.body) as Map<String, dynamic>)['results'];
+      if (results is! Map) return;
+      for (final item in batch) {
+        final res = results[item['local_uuid']];
+        item['_done'] = res is Map && res['status'] != 'retry';
+      }
+    }
+
+    _attendance.removeWhere((item) => item['_done'] == true);
+    await _writeJson('attendance.json', _attendance);
+    _publish();
+  }
+
+  /* ------------------------------------------------------------------ */
   /* this phone's name (PH1)                                            */
   /* ------------------------------------------------------------------ */
 
@@ -576,7 +818,7 @@ class OfflineService {
   /* ------------------------------------------------------------------ */
 
   void _publish() {
-    pending.value = _queue.fold<int>(0, (n, item) => n + ((item['payments'] as List?)?.length ?? 0));
+    pending.value = _queue.fold<int>(0, (n, item) => n + ((item['payments'] as List?)?.length ?? 0)) + _attendance.length;
     final meta = _pack?['meta'];
     info.value = OfflineInfo(
       savedAt: DateTime.tryParse(_pack?['saved_at']?.toString() ?? ''),
@@ -598,6 +840,7 @@ class OfflineService {
     _pack = pack;
     _device = device == null ? null : {'code': device, 'claim': 'test'};
     _queue = [];
+    _attendance = [];
     _counter = 0;
     _index();
     _publish();

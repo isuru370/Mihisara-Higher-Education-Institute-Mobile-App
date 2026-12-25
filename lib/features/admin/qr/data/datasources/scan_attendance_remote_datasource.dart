@@ -5,15 +5,25 @@ import 'package:flutter/material.dart';
 import '../../../../../core/network/api_http.dart' as http;
 
 import '../../../../../core/constants/api_constants.dart';
+import '../../../../../core/offline/offline_service.dart';
 import '../../../../../core/storage/session_storage.dart';
 import '../model/scan_attendance_new/scan_attendance_request_model.dart';
 import '../model/scan_attendance_new/scan_attendance_response_model.dart';
 import 'scan_attendance_exception.dart';
 
 class ScanAttendanceRemoteDatasource {
+  /// Mark on the server, or without internet on this phone (from the
+  /// offline copy: today's classes; sent when the internet is back).
   Future<ScanAttendanceResponseModel> readAttendance({
     required ScanAttendanceRequestModel requestModel,
   }) async {
+    final offline = OfflineService.instance;
+
+    // known offline: on this phone at once (no waiting for the network)
+    if (offline.isOffline) {
+      return _markOnPhone(requestModel);
+    }
+
     final token = await SessionStorage.getToken();
 
     final http.Response response;
@@ -25,14 +35,20 @@ class ScanAttendanceRemoteDatasource {
             headers: ApiConstants.headers(token: token),
             body: jsonEncode(requestModel.toJson()),
           )
-          .timeout(const Duration(seconds: 30));
+          .timeout(const Duration(seconds: 6));
+      offline.setOnline(true);
     } on TimeoutException {
-      throw const ScanAttendanceException(
-        'The server took too long to answer. Please try again.',
-      );
+      offline.setOnline(false);
+      return _markOnPhone(requestModel);
     } on http.ClientException {
-      throw const ScanAttendanceException(
-        'Cannot reach the server. Check the internet connection and try again.',
+      offline.setOnline(false);
+      return _markOnPhone(requestModel);
+    }
+
+    if (response.statusCode == 401) {
+      throw ScanAttendanceException(
+        'You are logged out. Log in again, then scan the card again.',
+        statusCode: response.statusCode,
       );
     }
 
@@ -76,5 +92,18 @@ class ScanAttendanceRemoteDatasource {
       message,
       statusCode: response.statusCode,
     );
+  }
+
+  Future<ScanAttendanceResponseModel> _markOnPhone(ScanAttendanceRequestModel request) async {
+    try {
+      final json = await OfflineService.instance.markAttendance(
+        code: request.code,
+        markMethod: request.markMethod,
+        classScheduleId: request.classScheduleId,
+      );
+      return ScanAttendanceResponseModel.fromJson(json);
+    } on OfflineException catch (e) {
+      throw ScanAttendanceException(e.message);
+    }
   }
 }
