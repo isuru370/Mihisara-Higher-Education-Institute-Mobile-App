@@ -10,6 +10,8 @@ import 'package:path_provider/path_provider.dart';
 import '../constants/api_constants.dart';
 import '../storage/session_storage.dart';
 
+part 'offline_register.dart';
+
 /// No internet (or the server did not answer in time).
 class OfflineException implements Exception {
   final String message;
@@ -60,6 +62,9 @@ class OfflineService {
   List<Map<String, dynamic>> _queue = [];
   // attendance marked without internet, not sent yet
   List<Map<String, dynamic>> _attendance = [];
+  // students registered / added to classes without internet, not sent yet
+  List<Map<String, dynamic>> _registrations = [];
+  List<Map<String, dynamic>> _enrollments = [];
   int _counter = 0;
   Timer? _timer;
   bool _busy = false;
@@ -89,6 +94,8 @@ class OfflineService {
       _queue = queue is List ? queue.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() : [];
       final attendance = await _readJson('attendance.json');
       _attendance = attendance is List ? attendance.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() : [];
+      _registrations = await _readList('register.json');
+      _enrollments = await _readList('enroll.json');
       final counter = await _readJson('counter.json');
       _counter = counter is int ? counter : 0;
 
@@ -132,6 +139,11 @@ class OfflineService {
     }
   }
 
+  Future<List<Map<String, dynamic>>> _readList(String name) async {
+    final list = await _readJson(name);
+    return list is List ? list.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList() : [];
+  }
+
   /// Written next to it, then swapped: never half a file.
   Future<void> _writeJson(String name, Object? value) async {
     if (_dir == null) return;
@@ -157,6 +169,22 @@ class OfflineService {
         e is HandshakeException ||
         e is http.ClientException ||
         e is OfflineException;
+  }
+
+  /// A request to the server, or null without internet (known offline:
+  /// at once; else when the request fails or is slower than [timeout]).
+  /// The caller then answers from the offline copy.
+  Future<T?> tryOnline<T>(Future<T> Function() request, {Duration timeout = const Duration(seconds: 6)}) async {
+    if (isOffline) return null;
+    try {
+      final result = await request().timeout(timeout);
+      setOnline(true);
+      return result;
+    } catch (e) {
+      if (!isNetworkError(e)) rethrow;
+      setOnline(false);
+      return null;
+    }
   }
 
   void setOnline(bool value) {
@@ -207,6 +235,9 @@ class OfflineService {
       final status = jsonDecode(response.body) as Map<String, dynamic>;
       problems.value = int.tryParse(status['open_problems']?.toString() ?? '') ?? 0;
 
+      // in order: students, their classes, then payments and attendance
+      await syncRegistrations();
+      await syncEnrollments();
       await sync();
       await syncAttendance();
 
@@ -242,9 +273,13 @@ class OfflineService {
       // attendance: the classes of today and tomorrow, and who is marked
       'schedules': json['schedules'] is List ? json['schedules'] : <dynamic>[],
       'attended': json['attended'] is Map ? json['attended'] : <String, dynamic>{},
+      // registration: grades, admissions, classes of each grade, free cards
+      'register': json['register'] is Map ? json['register'] : <String, dynamic>{},
       'changes_since': json['meta']?['version'],
       'user': user?.id,
     };
+    // students and classes added on this phone, not sent yet, stay in it
+    _reapplyLocalRegistrations();
     _index();
     // payments of this phone that are not sent yet stay "paid" in the copy
     for (final item in _queue) {
@@ -275,6 +310,9 @@ class OfflineService {
       if (cls != null) _removePaid(cls, p['month'].toString());
     }
     if (data['schedules'] is List) _pack!['schedules'] = data['schedules'];
+    for (final qr in (data['cards_used'] as List? ?? const [])) {
+      _useCard(qr.toString());
+    }
     for (final a in (data['attended'] as List? ?? const [])) {
       if (a is Map) _addAttended(int.tryParse(a['student_id'].toString()) ?? 0, int.tryParse(a['class_schedule_id'].toString()) ?? 0);
     }
@@ -449,6 +487,16 @@ class OfflineService {
       }
     }
 
+    // a class added offline has no enrollment id yet: the server finds it
+    // by the class and category
+    for (final p in payments) {
+      final cls = _classOf(int.tryParse(p['enrollment_id'].toString()) ?? 0);
+      if (cls != null && (int.tryParse(p['enrollment_id'].toString()) ?? 0) <= 0) {
+        p['student_class_id'] = cls['student_class_id'];
+        p['class_category_fee_id'] = cls['fee_id'];
+      }
+    }
+
     final now = DateTime.now();
     final rows = <Map<String, dynamic>>[];
     final saved = <Map<String, dynamic>>[];
@@ -530,8 +578,16 @@ class OfflineService {
   Future<void> sync() async {
     if (_queue.isEmpty) return;
 
-    for (var i = 0; i < _queue.length; i += 20) {
-      final batch = _queue.sublist(i, min(i + 20, _queue.length));
+    // a payment of a student or class added on this phone waits until they
+    // are on the server
+    final waiting = {
+      ..._registrations.map((r) => r['card_qr_code'].toString()),
+      ..._enrollments.map((e) => e['code'].toString()),
+    };
+    final ready = _queue.where((item) => !(item['payments'] as List).any((p) => waiting.contains((p as Map)['code'].toString()))).toList();
+
+    for (var i = 0; i < ready.length; i += 20) {
+      final batch = ready.sublist(i, min(i + 20, ready.length));
       final response = await _post('/offline/sync', {'items': batch}, timeout: const Duration(seconds: 30));
       if (response.statusCode != 200) {
         debugPrint('Offline sync: ${response.statusCode} ${response.body}');
@@ -818,7 +874,10 @@ class OfflineService {
   /* ------------------------------------------------------------------ */
 
   void _publish() {
-    pending.value = _queue.fold<int>(0, (n, item) => n + ((item['payments'] as List?)?.length ?? 0)) + _attendance.length;
+    pending.value = _queue.fold<int>(0, (n, item) => n + ((item['payments'] as List?)?.length ?? 0)) +
+        _attendance.length +
+        _registrations.length +
+        _enrollments.length;
     final meta = _pack?['meta'];
     info.value = OfflineInfo(
       savedAt: DateTime.tryParse(_pack?['saved_at']?.toString() ?? ''),
@@ -841,6 +900,8 @@ class OfflineService {
     _device = device == null ? null : {'code': device, 'claim': 'test'};
     _queue = [];
     _attendance = [];
+    _registrations = [];
+    _enrollments = [];
     _counter = 0;
     _index();
     _publish();

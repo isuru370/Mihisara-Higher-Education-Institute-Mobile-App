@@ -6,6 +6,7 @@ import '../../../../../core/network/api_http.dart' as http;
 import 'package:http_parser/http_parser.dart';
 
 import '../../../../../core/constants/api_constants.dart';
+import '../../../../../core/offline/offline_service.dart';
 import '../../../../../core/storage/session_storage.dart';
 import '../models/image_upload/image_update_response_model.dart';
 import '../models/image_upload/image_upload_request_model.dart';
@@ -35,8 +36,20 @@ class ImageUploadRemoteDatasource {
       ),
     );
 
-    final streamedResponse = await http.sendMultipart(multipartRequest);
-    final response = await http.Response.fromStream(streamedResponse);
+    final response = await OfflineService.instance.tryOnline(
+      () async => http.Response.fromStream(await http.sendMultipart(multipartRequest)),
+      timeout: const Duration(seconds: 20),
+    );
+
+    // no internet: the photo is kept on the phone and sent with the student
+    if (response == null) {
+      final id = await OfflineService.instance.keepPhoto(request.image);
+      return ImageUploadResponseModel.fromJson({
+        'success': true,
+        'message': 'No internet: the photo is kept on this phone.',
+        'data': {'custom_id': id, 'image_path': request.image.path, 'image_url': null},
+      });
+    }
 
     dynamic decoded;
     try {
