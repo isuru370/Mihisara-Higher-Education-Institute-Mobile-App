@@ -60,7 +60,7 @@ class _OfflineStatusPageState extends State<OfflineStatusPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Offline payments')),
+      appBar: AppBar(title: const Text('Offline mode')),
       body: AnimatedBuilder(
         animation: Listenable.merge([_service.online, _service.pending, _service.problems, _service.info]),
         builder: (context, _) {
@@ -106,6 +106,21 @@ class _OfflineStatusPageState extends State<OfflineStatusPage> {
                   subtitle: 'Taken without internet but not saved (for example the month was paid on another phone '
                       'or computer). The admin fixes them on the web: Payment Sync Problems.',
                 ),
+              if (pending > 0) ...[
+                const SizedBox(height: 8),
+                const Text('Waiting to be sent (in this order)', style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 4),
+                for (final item in _service.pendingItems())
+                  Card(
+                    margin: const EdgeInsets.symmetric(vertical: 3),
+                    child: ListTile(
+                      dense: true,
+                      leading: Icon(_icon(item['type']!), color: Colors.orange.shade800),
+                      title: Text(item['title']!, style: const TextStyle(fontWeight: FontWeight.w600)),
+                      subtitle: Text([item['type'], item['subtitle'], item['at']].where((t) => (t ?? '').isNotEmpty).join(' · ')),
+                    ),
+                  ),
+              ],
               const SizedBox(height: 8),
               OutlinedButton.icon(
                 onPressed: _checking ? null : _checkNow,
@@ -144,6 +159,19 @@ class _OfflineStatusPageState extends State<OfflineStatusPage> {
         },
       ),
     );
+  }
+
+  IconData _icon(String type) {
+    switch (type) {
+      case 'Registration':
+        return Icons.person_add_alt_1_rounded;
+      case 'Add to class':
+        return Icons.class_rounded;
+      case 'Attendance':
+        return Icons.fact_check_outlined;
+      default:
+        return Icons.payments_outlined;
+    }
   }
 
   Widget _tile({required IconData icon, required Color color, required String title, String? subtitle}) {

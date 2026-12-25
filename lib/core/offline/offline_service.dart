@@ -470,7 +470,7 @@ class OfflineService {
     if (_device == null) {
       throw const OfflineException(
         'This phone has no name yet, so it cannot take payments without internet. '
-        'When the internet is back, open "Offline payments" and give it a name, for example PH1.',
+        'When the internet is back, open Menu > "Offline mode" and give it a name, for example PH1.',
       );
     }
 
@@ -872,6 +872,64 @@ class OfflineService {
   }
 
   /* ------------------------------------------------------------------ */
+
+  /// What is waiting to be sent, in the order it goes: for the offline
+  /// page. {type, title, subtitle, at}
+  List<Map<String, String>> pendingItems() {
+    String time(Object? iso) {
+      final d = DateTime.tryParse(iso?.toString() ?? '');
+      if (d == null) return '';
+      return '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')} '
+          '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    }
+
+    String className(Object? enrollmentId, Object? feeId) {
+      final cls = _classOf(int.tryParse(enrollmentId.toString()) ?? 0);
+      return cls?['class_name']?.toString() ?? '';
+    }
+
+    return [
+      for (final r in _registrations)
+        {
+          'type': 'Registration',
+          'title': '${r['card_qr_code']} · ${r['initial_name']}',
+          'subtitle': r['admission_receipt_no'] != null ? 'Admission ${r['admission_receipt_no']}' : 'No admission fee',
+          'at': time(r['registered_at']),
+        },
+      for (final e in _enrollments)
+        {
+          'type': 'Add to class',
+          'title': '${e['code']} · ${className(e['_enrollment_id'], e['class_category_fee_id'])}',
+          'subtitle': e['is_free_card'] == true ? 'Free card' : '',
+          'at': time(e['enrolled_at']),
+        },
+      for (final item in _queue)
+        for (final p in (item['payments'] as List? ?? const []).whereType<Map>())
+          {
+            'type': 'Payment',
+            'title': '${p['code']} · ${className(p['enrollment_id'], null)} · ${p['payment_month'].toString().substring(0, 7)}',
+            'subtitle': '${p['offline_receipt_no'] ?? ''} · Rs. ${p['amount']}',
+            'at': time(item['paid_at']),
+          },
+      for (final a in _attendance)
+        {
+          'type': 'Attendance',
+          'title': '${a['code']}',
+          'subtitle': _scheduleName(a['class_schedule_id']),
+          'at': time(a['attended_at']),
+        },
+    ];
+  }
+
+  String _scheduleName(Object? id) {
+    for (final s in (_pack?['schedules'] as List? ?? const [])) {
+      if (s is Map && s['id'].toString() == id.toString()) {
+        final cls = s['class'];
+        return cls is Map ? (cls['class_name']?.toString() ?? '') : '';
+      }
+    }
+    return '';
+  }
 
   void _publish() {
     pending.value = _queue.fold<int>(0, (n, item) => n + ((item['payments'] as List?)?.length ?? 0)) +
