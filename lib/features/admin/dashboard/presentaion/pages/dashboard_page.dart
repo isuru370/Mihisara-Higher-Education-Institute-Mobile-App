@@ -54,13 +54,10 @@ class _DashboardPageState extends State<DashboardPage> {
 
     if (!mounted) return;
 
+    // No popup when the app opens: the banner on the dashboard is enough.
     setState(() {
       _showPrinterBanner = !connected;
     });
-
-    if (!connected) {
-      _showPrinterSuggestionDialog();
-    }
   }
 
   Future<void> _loadSession() async {
@@ -111,126 +108,6 @@ class _DashboardPageState extends State<DashboardPage> {
     }
 
     return 'Good Evening 🌙';
-  }
-
-  void _showPrinterSuggestionDialog() {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) {
-        return Dialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(28),
-          ),
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 90,
-                  height: 90,
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withOpacity(.1),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(
-                    Icons.print_rounded,
-                    size: 48,
-                    color: AppColors.primary,
-                  ),
-                ),
-                const SizedBox(height: 20),
-                const Text(
-                  'Printer Not Connected',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                    color: AppColors.dark,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'No printer is currently connected.\n\n'
-                  'Connect your Bluetooth printer now to print payment receipts and reports instantly.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Colors.grey.shade700,
-                    height: 1.5,
-                    fontSize: 14,
-                  ),
-                ),
-                const SizedBox(height: 24),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.orange.shade50,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: Colors.orange.shade200),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.info_outline_rounded,
-                        color: Colors.orange.shade700,
-                      ),
-                      const SizedBox(width: 10),
-                      const Expanded(
-                        child: Text(
-                          'You can continue using the app without a printer.',
-                          style: TextStyle(fontSize: 13),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 24),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextButton(
-                        onPressed: () async {
-                          await Navigator.pushNamed(
-                            context,
-                            '/print_test_screen',
-                          );
-
-                          await _checkPrinterStatus();
-                        },
-                        child: const Text('Connect'),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.primary,
-                          foregroundColor: Colors.white,
-                          minimumSize: const Size.fromHeight(50),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                        ),
-                        onPressed: () {
-                          Navigator.pop(context);
-                          Navigator.pushNamed(context, '/print_test_screen');
-                        },
-                        icon: const Icon(Icons.bluetooth_rounded),
-                        label: const Text(
-                          'Connect',
-                          style: TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
   }
 
   @override
