@@ -1,3 +1,4 @@
+import '../../../../../../core/errors/error_message.dart';
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -50,9 +51,9 @@ class StudentsBloc extends Bloc<StudentsEvent, StudentsState> {
         ),
       );
     } on AppException catch (e) {
-      emit(StudentsError(e.message));
-    } catch (_) {
-      emit(const StudentsError('Something went wrong'));
+      emit(StudentsError(friendlyError(e)));
+    } catch (e) {
+      emit(StudentsError(friendlyError(e)));
     }
   }
 
@@ -74,9 +75,9 @@ class StudentsBloc extends Bloc<StudentsEvent, StudentsState> {
         ),
       );
     } on AppException catch (e) {
-      emit(StudentsError(e.message));
-    } catch (_) {
-      emit(const StudentsError('Something went wrong'));
+      emit(StudentsError(friendlyError(e)));
+    } catch (e) {
+      emit(StudentsError(friendlyError(e)));
     }
   }
 
@@ -91,9 +92,9 @@ class StudentsBloc extends Bloc<StudentsEvent, StudentsState> {
 
       emit(StudentsLoaded(response.students));
     } on AppException catch (e) {
-      emit(StudentsError(e.message));
-    } catch (_) {
-      emit(const StudentsError('Something went wrong'));
+      emit(StudentsError(friendlyError(e)));
+    } catch (e) {
+      emit(StudentsError(friendlyError(e)));
     }
   }
 
@@ -113,9 +114,9 @@ class StudentsBloc extends Bloc<StudentsEvent, StudentsState> {
 
       emit(StudentCustomIdLoaded(response.studentCustomIds));
     } on AppException catch (e) {
-      emit(StudentsError(e.message));
-    } catch (_) {
-      emit(const StudentsError('Something went wrong'));
+      emit(StudentsError(friendlyError(e)));
+    } catch (e) {
+      emit(StudentsError(friendlyError(e)));
     }
   }
 }

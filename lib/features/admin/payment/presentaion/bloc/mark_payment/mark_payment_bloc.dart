@@ -1,3 +1,4 @@
+import '../../../../../../core/errors/error_message.dart';
 import 'package:equatable/equatable.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -95,7 +96,7 @@ class MarkPaymentBloc extends Bloc<MarkPaymentEvent, MarkPaymentState> {
       return match.group(1) ?? 'Operation failed';
     }
 
-    return message.replaceAll('Exception: ', '');
+    return friendlyError(error);
   }
 
   void _onResetMarkPayment(

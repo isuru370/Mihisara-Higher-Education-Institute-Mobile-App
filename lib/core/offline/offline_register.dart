@@ -109,7 +109,7 @@ extension OfflineRegister on OfflineService {
       if (_device == null) {
         throw const OfflineException(
           'This phone has no name yet, so it cannot take the admission fee without internet. '
-          'When the internet is back, open "Offline payments" and give it a name, for example PH1.',
+          'When the internet is back, open Menu > "Offline mode" and give it a name, for example PH1.',
         );
       }
     }
