@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../../../../core/network/api_http.dart' as http;
 
 import '../../../../../core/constants/api_constants.dart';
+import '../../../../../core/offline/offline_service.dart';
 import '../../../../../core/storage/session_storage.dart';
 import '../model/assignment/assignment_card_request_model.dart';
 import '../model/assignment/assignment_card_response_model.dart';
@@ -22,7 +23,7 @@ class StudentCardRemoteDataSource {
     try {
       final token = await SessionStorage.getToken();
 
-      final response = await http.post(
+      final response = await OfflineService.instance.tryOnline(() => http.post(
         Uri.parse('${ApiConstants.apiUrl}/qr-code'),
         headers: {
           ...ApiConstants.headers(token: token),
@@ -30,7 +31,14 @@ class StudentCardRemoteDataSource {
           'Accept': 'application/json',
         },
         body: jsonEncode(requestModel.toJson()),
-      );
+      ));
+
+      // no internet: is the card free in the offline copy?
+      if (response == null) {
+        return StudentCardResponseModel.fromJson(
+          OfflineService.instance.cardAnswer(requestModel.qrCode),
+        );
+      }
 
       final Map<String, dynamic> jsonBody =
           jsonDecode(response.body) as Map<String, dynamic>;

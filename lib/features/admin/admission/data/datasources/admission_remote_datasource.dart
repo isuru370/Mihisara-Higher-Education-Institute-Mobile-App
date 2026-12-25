@@ -5,6 +5,7 @@ import '../../../../../core/network/api_http.dart' as http;
 
 import '../../../../../core/constants/api_constants.dart';
 import '../../../../../core/errors/app_exceptions.dart';
+import '../../../../../core/offline/offline_service.dart';
 import '../../../../../core/storage/session_storage.dart';
 import '../../../students/data/models/create_student/create_student_response_model.dart';
 import '../model/admission/admission_response_model.dart';
@@ -15,10 +16,17 @@ class AdmissionRemoteDatasource {
   Future<AdmissionResponseModel> fetchAdmissionData() async {
     try {
       final token = await SessionStorage.getToken();
-      final response = await http.get(
+      final response = await OfflineService.instance.tryOnline(() => http.get(
         Uri.parse('${ApiConstants.apiUrl}/admission'),
         headers: ApiConstants.headers(token: token),
-      );
+      ));
+
+      // no internet: from the offline copy
+      if (response == null) {
+        final offline = OfflineService.instance.admissionsAnswer();
+        if (offline == null) throw NetworkException('No internet connection');
+        return AdmissionResponseModel.fromJson(offline);
+      }
 
       debugPrint('ADMISSION RESPONSE CODE: ${response.statusCode}');
       debugPrint('ADMISSION RESPONSE BODY: ${response.body}');

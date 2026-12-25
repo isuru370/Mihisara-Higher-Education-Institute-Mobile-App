@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../../../../../core/network/api_http.dart' as http;
 
 import '../../../../../core/constants/api_constants.dart';
+import '../../../../../core/offline/offline_service.dart';
 import '../../../../../core/storage/session_storage.dart';
 import '../model/read_student_classes/read_student_classes_response_model.dart';
 
@@ -17,11 +18,20 @@ class ReadStudentClassesRemoteDatasource {
       '${ApiConstants.apiUrl}/student-class-enrollments/read-student-class',
     );
 
-    final response = await http.post(
+    final response = await OfflineService.instance.tryOnline(() => http.post(
       uri,
       headers: ApiConstants.headers(token: token),
       body: jsonEncode({'qr_code': qrCode}),
-    );
+    ));
+
+    // no internet: from the offline copy
+    if (response == null) {
+      final offline = OfflineService.instance.studentClassesAnswer(qrCode);
+      if (offline == null) {
+        throw Exception('No internet, and this student is not in this phone\'s offline copy.');
+      }
+      return ReadStudentClassesResponseModel.fromJson(offline);
+    }
 
     debugPrint('Status code: ${response.statusCode}');
     debugPrint('Response body: ${response.body}');

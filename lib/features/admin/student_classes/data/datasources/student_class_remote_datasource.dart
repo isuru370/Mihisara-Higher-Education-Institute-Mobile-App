@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import '../../../../../core/network/api_http.dart' as http;
 
 import '../../../../../core/constants/api_constants.dart';
+import '../../../../../core/offline/offline_service.dart';
 import '../../../../../core/storage/session_storage.dart';
 import '../models/deactivate_enrollment/deactivate_enrollment_request_model.dart';
 import '../models/deactivate_enrollment/deactivate_enrollment_response_model.dart';
@@ -23,10 +24,17 @@ class StudentClassRemoteDatasource {
     try {
       final url = '${ApiConstants.apiUrl}/student-classes/${request.gradeId}';
 
-      final response = await http.get(
+      final response = await OfflineService.instance.tryOnline(() => http.get(
         Uri.parse(url),
         headers: ApiConstants.headers(token: token),
-      );
+      ));
+
+      // no internet: from the offline copy
+      if (response == null) {
+        final offline = OfflineService.instance.classesOfGradeAnswer(request.gradeId.toString());
+        if (offline == null) throw Exception('No internet, and the classes of this grade are not in this phone\'s offline copy.');
+        return GetClassesByGradeResponseModel.fromJson(offline);
+      }
 
       debugPrint('STATUS CODE: ${response.statusCode}');
       debugPrint('RESPONSE BODY: ${response.body}');
@@ -56,11 +64,27 @@ class StudentClassRemoteDatasource {
     try {
       final url = '${ApiConstants.apiUrl}/student-class-enrollments';
 
-      final response = await http.post(
-        Uri.parse(url),
-        headers: ApiConstants.headers(token: token),
-        body: jsonEncode(request.toJson()),
-      );
+      final body = request.toJson();
+      // a student registered on this phone (no server id yet): on the phone
+      final response = (int.tryParse(body['student_id'].toString()) ?? 0) <= 0
+          ? null
+          : await OfflineService.instance.tryOnline(() => http.post(
+              Uri.parse(url),
+              headers: ApiConstants.headers(token: token),
+              body: jsonEncode(body),
+            ));
+
+      // no internet: added on this phone, sent later
+      if (response == null) {
+        try {
+          return CreateStudentClassResponseModel(
+            success: true,
+            message: await OfflineService.instance.enrollStudent(body),
+          );
+        } on OfflineException catch (e) {
+          throw Exception(e.message);
+        }
+      }
 
       debugPrint('STATUS CODE: ${response.statusCode}');
       debugPrint('RESPONSE BODY: ${response.body}');

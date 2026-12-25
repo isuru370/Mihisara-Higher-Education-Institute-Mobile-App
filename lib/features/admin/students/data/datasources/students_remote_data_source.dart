@@ -5,6 +5,7 @@ import '../../../../../core/network/api_http.dart' as http;
 
 import '../../../../../core/constants/api_constants.dart';
 import '../../../../../core/errors/app_exceptions.dart';
+import '../../../../../core/offline/offline_service.dart';
 import '../../../../../core/storage/session_storage.dart';
 import '../models/create_student/create_student_response_model.dart';
 import '../models/student_custom_ids/students_custom_id_request_model.dart';
@@ -158,16 +159,33 @@ class StudentRemoteDataSource {
     try {
       final token = await SessionStorage.getToken();
       final uri = Uri.parse('${ApiConstants.apiUrl}/student-new');
+      final body = student.toNewJson();
 
-      final response = await http.post(
-        uri,
-        headers: {
-          ...ApiConstants.headers(token: token),
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-        },
-        body: jsonEncode(student.toNewJson()),
-      );
+      // a photo taken without internet is sent with the offline student
+      final localPhoto = OfflineRegister.isLocalPhoto(body['quick_image_id']?.toString());
+
+      final response = localPhoto
+          ? null
+          : await OfflineService.instance.tryOnline(() => http.post(
+              uri,
+              headers: {
+                ...ApiConstants.headers(token: token),
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+              },
+              body: jsonEncode(body),
+            ), timeout: const Duration(seconds: 20));
+
+      // no internet: registered on this phone, sent later
+      if (response == null) {
+        try {
+          return CreateStudentResponseModel.fromJson(
+            await OfflineService.instance.registerStudent(body),
+          );
+        } on OfflineException catch (e) {
+          throw ServerException(e.message, 0);
+        }
+      }
 
       debugPrint('CREATE STUDENT RESPONSE CODE: ${response.statusCode}');
       debugPrint('CREATE STUDENT RESPONSE BODY: ${response.body}');

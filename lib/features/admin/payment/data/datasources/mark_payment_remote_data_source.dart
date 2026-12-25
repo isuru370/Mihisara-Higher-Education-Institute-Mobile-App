@@ -28,8 +28,12 @@ class MarkPaymentRemoteDataSource {
       return row;
     }).toList();
 
+    // a class added on this phone (no enrollment id on the server yet):
+    // the payment stays on the phone too, and goes after the class
+    final classAddedOffline = payments.any((p) => (int.tryParse(p['enrollment_id'].toString()) ?? 0) <= 0);
+
     try {
-      if (offline.isOffline) {
+      if (offline.isOffline || classAddedOffline) {
         return MarkPaymentResponseModel.fromJson(await offline.savePayments(payments));
       }
 

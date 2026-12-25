@@ -5,6 +5,7 @@ import '../../../../../core/network/api_http.dart' as http;
 
 import '../../../../../core/constants/api_constants.dart';
 import '../../../../../core/errors/app_exceptions.dart';
+import '../../../../../core/offline/offline_service.dart';
 import '../../../../../core/storage/session_storage.dart';
 import '../models/student_grade_response_model.dart';
 
@@ -12,10 +13,17 @@ class StudentGradeRemoteDatasource {
   Future<StudentGradeResponseModel> getStudentGrades() async {
     try {
       final token = await SessionStorage.getToken();
-      final response = await http.get(
+      final response = await OfflineService.instance.tryOnline(() => http.get(
         Uri.parse('${ApiConstants.apiUrl}/grades'),
         headers: ApiConstants.headers(token: token),
-      );
+      ));
+
+      // no internet: from the offline copy
+      if (response == null) {
+        final offline = OfflineService.instance.gradesAnswer();
+        if (offline == null) throw NetworkException('No internet connection');
+        return StudentGradeResponseModel.fromJson(offline);
+      }
 
       debugPrint('STUDENT GRADE RESPONSE CODE: ${response.statusCode}');
       debugPrint('STUDENT GRADE RESPONSE BODY: ${response.body}');
